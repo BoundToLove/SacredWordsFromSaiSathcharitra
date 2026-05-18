@@ -191,7 +191,7 @@ function playNextInQueue() {
       }
     }
 
-    if (musicPlaying) fadeMusic(0.02, 600);
+    if (musicPlaying) fadeMusic(0.005, 600);
 
     const fullEmotion = detectEmotion(item.quote.quote);
     const units = splitIntoSpeechUnits(item.quote.quote);
@@ -201,7 +201,7 @@ function playNextInQueue() {
       if (!playAllActive) return;
       if (unitIndex >= units.length) {
         playAllIndex++;
-        if (musicPlaying) fadeMusic(0.05, 800);
+        if (musicPlaying) fadeMusic(0.010, 800);
         setTimeout(playNextInQueue, 1200);
         return;
       }
@@ -402,13 +402,22 @@ function closeFullChapter() {
 /* ============ BACKGROUND MUSIC ============ */
 function setupMusic() {
   bgMusic = document.getElementById('bgMusic');
-  bgMusic.volume = 0.05;
+  bgMusic.volume = 0.010;
 
   const control = document.getElementById('musicControl');
   control.addEventListener('click', () => {
     if (musicPlaying) stopMusic();
     else startMusic();
   });
+
+  // Browsers block autoplay until user interacts — start music on first click anywhere
+  function startOnFirstInteraction() {
+    startMusic();
+    document.removeEventListener('click', startOnFirstInteraction);
+    document.removeEventListener('touchstart', startOnFirstInteraction);
+  }
+  document.addEventListener('click', startOnFirstInteraction);
+  document.addEventListener('touchstart', startOnFirstInteraction);
 }
 
 function startMusic() {
@@ -576,7 +585,7 @@ function speakWithModulation(text, btn) {
   function speakNext() {
     if (index >= units.length) {
       resetAudioBtn(btn);
-      if (musicPlaying) fadeMusic(0.05, 800);
+      if (musicPlaying) fadeMusic(0.010, 800);
       return;
     }
 
@@ -604,7 +613,7 @@ function speakWithModulation(text, btn) {
 
     utterance.onerror = () => {
       resetAudioBtn(btn);
-      if (musicPlaying) fadeMusic(0.05, 800);
+      if (musicPlaying) fadeMusic(0.010, 800);
     };
 
     speechSynthesis.speak(utterance);
@@ -624,7 +633,7 @@ function toggleAudio(quoteId, btn) {
   const chapter = quotesData.find(ch => ch.quotes.some(q => q.id === quoteId));
   const quote = chapter.quotes.find(q => q.id === quoteId);
 
-  if (musicPlaying) fadeMusic(0.04, 600);
+  if (musicPlaying) fadeMusic(0.005, 600);
 
   setAudioBtnSpeaking(btn);
   currentAudioBtn = btn;
@@ -676,7 +685,7 @@ function resetAudioBtn(btn) {
 
 function stopAudio() {
   speechSynthesis.cancel();
-  if (musicPlaying) fadeMusic(0.05, 800);
+  if (musicPlaying) fadeMusic(0.010, 800);
   resetAudioBtn(currentAudioBtn);
 }
 
