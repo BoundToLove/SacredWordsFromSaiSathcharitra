@@ -13,6 +13,71 @@ async function init() {
   setupVoices();
   setupMusic();
   setupEnterButton();
+  handleDeepLink();
+  window.addEventListener('hashchange', handleDeepLink);
+}
+
+function handleDeepLink() {
+  const hash = window.location.hash.replace('#', '');
+  if (!hash) return;
+
+  let chapterNum, quoteId;
+
+  const flatMatch = hash.match(/^q(\d+)$/i);
+  if (flatMatch) {
+    const flatIndex = parseInt(flatMatch[1]) - 1;
+    let count = 0;
+    for (const ch of quotesData) {
+      for (const q of ch.quotes) {
+        if (count === flatIndex) {
+          chapterNum = ch.chapter;
+          quoteId = q.id;
+          break;
+        }
+        count++;
+      }
+      if (quoteId) break;
+    }
+  } else if (hash.includes('-')) {
+    const [chapterStr, quoteStr] = hash.split('-');
+    chapterNum = parseInt(chapterStr);
+    if (quoteStr) quoteId = `${chapterNum}-${quoteStr}`;
+  } else {
+    chapterNum = parseInt(hash);
+  }
+
+  if (!chapterNum) return;
+  const chapter = quotesData.find(ch => ch.chapter === chapterNum);
+  if (!chapter) return;
+
+  startMusic();
+  selectChapter(chapterNum);
+
+  if (quoteId) {
+    setTimeout(() => {
+      const card = document.querySelector(`[data-quote-id="${quoteId}"]`);
+      if (card) {
+        const quoteCard = card.closest('.quote-card');
+        if (quoteCard) {
+          quoteCard.classList.add('highlighted');
+          quoteCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          setTimeout(() => quoteCard.classList.remove('highlighted'), 3000);
+        }
+      }
+    }, 300);
+  }
+}
+
+function copyQuoteLink(quoteId) {
+  const url = `${window.location.origin}${window.location.pathname}#${quoteId}`;
+  navigator.clipboard.writeText(url).then(() => {
+    const btn = document.querySelector(`.btn-link[data-quote-id="${quoteId}"]`);
+    if (btn) {
+      const originalText = btn.innerHTML;
+      btn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg> Copied!`;
+      setTimeout(() => { btn.innerHTML = originalText; }, 2000);
+    }
+  });
 }
 
 function renderChapterList() {
@@ -34,6 +99,10 @@ function renderChapterList() {
   list.appendChild(fragment);
 }
 
+let playAllActive = false;
+let playAllQueue = [];
+let playAllIndex = 0;
+
 function setupEnterButton() {
   const btn = document.getElementById('enterBtn');
   if (btn) {
@@ -42,6 +111,133 @@ function setupEnterButton() {
       selectChapter(quotesData[0].chapter);
     });
   }
+
+  const playAllBtn = document.getElementById('playAllBtn');
+  if (playAllBtn) {
+    playAllBtn.addEventListener('click', () => {
+      if (playAllActive) {
+        stopPlayAll();
+      } else {
+        startPlayAll();
+      }
+    });
+  }
+}
+
+function startPlayAll() {
+  playAllActive = true;
+  playAllQueue = [];
+  playAllIndex = 0;
+
+  quotesData.forEach(ch => {
+    ch.quotes.forEach(q => {
+      playAllQueue.push({ chapter: ch.chapter, quote: q });
+    });
+  });
+
+  const btn = document.getElementById('playAllBtn');
+  btn.classList.add('playing');
+  btn.innerHTML = `
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+      <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+    </svg>
+    Stop Playing
+  `;
+
+  startMusic();
+  playNextInQueue();
+}
+
+function stopPlayAll() {
+  playAllActive = false;
+  playAllQueue = [];
+  playAllIndex = 0;
+  stopAudio();
+
+  const btn = document.getElementById('playAllBtn');
+  if (btn) {
+    btn.classList.remove('playing');
+    btn.innerHTML = `
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="5 3 19 12 5 21 5 3"></polygon>
+        <line x1="19" y1="3" x2="19" y2="21" stroke-width="2.5"></line>
+      </svg>
+      Play All Quotes
+    `;
+  }
+}
+
+function playNextInQueue() {
+  if (!playAllActive || playAllIndex >= playAllQueue.length) {
+    stopPlayAll();
+    return;
+  }
+
+  const item = playAllQueue[playAllIndex];
+
+  if (activeChapter !== item.chapter) {
+    selectChapter(item.chapter);
+  }
+
+  setTimeout(() => {
+    const card = document.querySelector(`[data-quote-id="${item.quote.id}"]`);
+    if (card) {
+      const quoteCard = card.closest('.quote-card');
+      if (quoteCard) {
+        quoteCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        quoteCard.classList.add('highlighted');
+        setTimeout(() => quoteCard.classList.remove('highlighted'), 3000);
+      }
+    }
+
+    if (musicPlaying) fadeMusic(0.02, 600);
+
+    const fullEmotion = detectEmotion(item.quote.quote);
+    const units = splitIntoSpeechUnits(item.quote.quote);
+    let unitIndex = 0;
+
+    function speakNextUnit() {
+      if (!playAllActive) return;
+      if (unitIndex >= units.length) {
+        playAllIndex++;
+        if (musicPlaying) fadeMusic(0.05, 800);
+        setTimeout(playNextInQueue, 1200);
+        return;
+      }
+
+      const unit = units[unitIndex];
+      if (!unit.text) { unitIndex++; speakNextUnit(); return; }
+
+      const sentenceEmotion = detectEmotion(unit.text);
+      const emotion = sentenceEmotion.intensity > 0.5 ? sentenceEmotion : fullEmotion;
+      const params = getEmotionParams(emotion.emotion, emotion.intensity, unit.text.length);
+
+      const utterance = new SpeechSynthesisUtterance(unit.text);
+      const voice = getPreferredVoice();
+      if (voice) utterance.voice = voice;
+
+      utterance.rate = params.rate;
+      utterance.pitch = params.pitch;
+      utterance.volume = params.volume || 1;
+
+      const pause = unit.isClause ? Math.max(params.pause * 0.5, 350) : params.pause;
+
+      utterance.onend = () => {
+        unitIndex++;
+        setTimeout(speakNextUnit, pause);
+      };
+
+      utterance.onerror = () => {
+        playAllIndex++;
+        setTimeout(playNextInQueue, 500);
+      };
+
+      speechSynthesis.speak(utterance);
+    }
+
+    speakNextUnit();
+  }, 500);
 }
 
 function selectChapter(chapterNum) {
@@ -95,6 +291,13 @@ function selectChapter(chapterNum) {
           </svg>
           Full Chapter
         </button>
+        <button class="btn btn-link" data-quote-id="${q.id}" aria-label="Copy link to quote">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+          </svg>
+          Share
+        </button>
       </div>
       <div class="context-panel" id="context-${q.id}">
         <h4>Full Leela from Sri Sai Satcharitra</h4>
@@ -113,6 +316,10 @@ function selectChapter(chapterNum) {
 
   quotesList.querySelectorAll('.btn-chapter').forEach(btn => {
     btn.addEventListener('click', () => openFullChapter(parseInt(btn.dataset.chapter)));
+  });
+
+  quotesList.querySelectorAll('.btn-link').forEach(btn => {
+    btn.addEventListener('click', () => copyQuoteLink(btn.dataset.quoteId));
   });
 
   container.classList.add('visible');
